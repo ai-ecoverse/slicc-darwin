@@ -110,14 +110,6 @@ after(async () => {
   await kernel?.terminate();
 });
 
-const KERNEL = JSON.parse(
-  await readFile(
-    new URL('../../node_modules/@ai-ecoverse/slicc-kernel/package.json', import.meta.url)
-  )
-).version;
-const [major, minor] = KERNEL.split('.').map(Number);
-const binfmt = major > 1 || minor >= 195;
-
 test('darwin runs a program through the facade, with stdin, stdout, stderr and its exit code', async () => {
   const got = await kernel.run(['darwin', './curl-macos', '-s', '-K', '-', '7'], {
     cwd: DEMO,
@@ -179,8 +171,7 @@ test('a refusal from the box prints verbatim, and a signal ends the launcher wit
   assert.equal(killed.signal, 'SIGTERM');
 });
 
-test('binfmt runs a thin arm64 Mach-O by its path, argv0 kept', async (t) => {
-  if (!binfmt) return t.skip(`slicc-kernel ${KERNEL} has no magic binfmt rules`);
+test('binfmt runs a thin arm64 Mach-O by its path, argv0 kept', async () => {
   const got = await kernel.run(['./curl-macos', '--version', '0'], { cwd: DEMO });
   assert.equal(got.status, 0, got.stderr);
   assert.match(got.stdout, /^argv0=\.\/curl-macos args=--version,0\n/);
@@ -188,8 +179,7 @@ test('binfmt runs a thin arm64 Mach-O by its path, argv0 kept', async (t) => {
   assert.equal(seen.at(-1).file, `${DEMO}/curl-macos`);
 });
 
-test('binfmt runs a universal Mach-O and refuses arm64e with exit 126', async (t) => {
-  if (!binfmt) return t.skip(`slicc-kernel ${KERNEL} has no magic binfmt rules`);
+test('binfmt runs a universal Mach-O and refuses arm64e with exit 126', async () => {
   const universal = await kernel.run(['./universal', '3'], { cwd: DEMO });
   assert.equal(universal.status, 3, universal.stderr);
   const apple = await kernel.run(['./ls'], { cwd: DEMO });
