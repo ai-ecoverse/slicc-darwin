@@ -1,0 +1,8 @@
+node_modules/
+coverage/
+artifacts/
+test/unit/
+guest/bin/
+dist/
+*.tgz
+release/
