@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  actions: read
+  issues: write
+  pull-requests: write
+  statuses: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  guest:
+    runs-on: macos-15
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24'
+          cache: npm
+
+      - run: npm ci
+
+      - name: Build the guest agent and the GSS stub with Xcode clang
+        run: npm run guest
+
+      - name: Run the guest agent natively
+        run: node --test --test-timeout=120000 test/integration/agent.test.mjs
+
+  ci:
+    needs: guest
+    uses: ai-ecoverse/slicc-shared-web/.github/workflows/pipeline.yml@v3.0.0
+    secrets: inherit
+    with:
+      test-glob: test/integration/*.test.mjs
+      shards: 1
+      timeout-minutes: 40
+      review-prompt: |
+        SLICC-DARWIN
+
+        This repository is slicc-darwin (`@ai-ecoverse/slicc-darwin`), SLICC's optional macOS runtime: `src/launcher.mjs` is the `darwin` and `darwin-binfmt` JS commands (bundled into `dist/darwin.mjs` with slicc-runtime's bundler), `src/page/` is the page module that runs kido's AArch64 VMM (`@ai-ecoverse/wasm-kido`) booting KidoDarwin (`@ai-ecoverse/kido-darwin`) in a worker, talks to a guest agent over the guest's own TCP, routes the guest's other TCP through `host.network.dial`, and keeps a warm VM snapshot in OPFS, and `guest/` is the agent (`agent.c`) and a GSS.framework stub, built with Xcode clang on the macOS `guest` job. The README is the contract, and slicc-bios#1970's Contract v0 is the contract between runtimes: read the sections the change touches first. `git diff origin/main...HEAD`, or `$RUNNER_TEMP/review/context/pr.diff`, is the change.
+
+        Look for real defects, in this order:
+        1. Correctness: the launcher refuses arm64e, x86_64 and non-macOS files with exit 126 and slicc-runtime's messages; stdin, stdout, stderr, exit codes and signals pass through unchanged (Darwin signal numbers to the guest, Linux numbers back); the agent's frames match the README's table on both sides; uploads keep their window; the warm snapshot's key covers everything the snapshot depends on, and a bad snapshot falls back to a cold boot.
+        2. Security: the guest reaches the network only through `host.network.dial`; the agent's bootstrap and channel names can't be reached by other guest connections; nothing of seven's environment beyond the README's list reaches the guest.
+        3. Tests: every behaviour change has an integration test in `test/integration/`, and a fix's test fails without the fix.
+        4. Repo rules: no comments anywhere (C and YAML too), no binaries and no unit tests in git, and a conventional-commit title (`fix`, `feat` and `perf` release, the rest don't).

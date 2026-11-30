@@ -1,0 +1,108 @@
+{
+  "name": "@ai-ecoverse/slicc-darwin",
+  "version": "0.0.0",
+  "description": "Runs macOS arm64 programs from seven's shell in kido's Darwin box, an optional SLICC runtime",
+  "type": "module",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ai-ecoverse/slicc-darwin.git"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "exports": {
+    "./page": "./dist/page.mjs",
+    "./package.json": "./package.json"
+  },
+  "fledgling": {
+    "provider": "github",
+    "workflow": "ci.yml",
+    "repo": "ai-ecoverse/slicc-darwin",
+    "publish": true
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "slicc": {
+    "commands": {
+      "darwin": {
+        "abi": "js",
+        "module": "dist/darwin.mjs"
+      },
+      "darwin-binfmt": {
+        "abi": "js",
+        "module": "dist/darwin.mjs",
+        "args": [
+          "--binfmt"
+        ]
+      }
+    },
+    "binfmt": {
+      "macho-arm64": {
+        "magic": "cffaedfe0c000001",
+        "mask": "ffffffffffffffff",
+        "offset": 0,
+        "command": "darwin-binfmt",
+        "preserveArgv0": true
+      },
+      "macho-fat": {
+        "magic": "cafebabe00000000",
+        "mask": "ffffffffffffffe0",
+        "offset": 0,
+        "command": "darwin-binfmt",
+        "preserveArgv0": true
+      }
+    },
+    "runtime": {
+      "id": "darwin",
+      "label": "macOS",
+      "page": "./dist/page.mjs",
+      "facade": {
+        "name": "darwin",
+        "port": 7403
+      },
+      "engines": {
+        "slicc-runtime": "^1.0.0"
+      }
+    },
+    "unitSources": [
+      "src",
+      "scripts"
+    ]
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "prepare": "slicc-install-hooks",
+    "bundle": "node scripts/bundle.mjs",
+    "prepack": "npm run bundle",
+    "guest": "sh guest/build.sh",
+    "lint": "slicc-lint",
+    "format": "biome check --write .",
+    "pretest": "npm run bundle && slicc-cdp install-browser",
+    "test": "node --test --test-concurrency=1 --test-timeout=1200000 'test/integration/*.test.mjs'",
+    "test:unit": "mcr -c node_modules/@ai-ecoverse/slicc-shared-web/mcr.config.mjs node --test --test-concurrency=1 'test/unit/**/*.test.mjs'",
+    "build": "npm pack --dry-run",
+    "trust": "npx fledgling sync -y --skip-publish",
+    "trust:dry": "npx fledgling sync --dry-run -y --skip-publish",
+    "release": "semantic-release"
+  },
+  "devDependencies": {
+    "@ai-ecoverse/slicc-cdp": "2.3.0",
+    "@ai-ecoverse/slicc-kernel": "^1.195.0",
+    "@ai-ecoverse/slicc-runtime": "^1.0.0",
+    "@ai-ecoverse/slicc-shared-web": "3.0.0",
+    "@biomejs/biome": "2.6.9",
+    "lefthook": "2.2.4",
+    "monocart-coverage-reports": "3.3.1",
+    "semantic-release": "25.0.9"
+  },
+  "dependencies": {
+    "@ai-ecoverse/kido-darwin": "26.5.20261129-1",
+    "@ai-ecoverse/kido-guest-agent": "0.1.0-1",
+    "@ai-ecoverse/wasm-kido": "0.3.1-1"
+  }
+}
