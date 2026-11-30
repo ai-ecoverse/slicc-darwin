@@ -41,20 +41,12 @@ jobs:
       - name: Run the guest agent natively
         run: node --test --test-timeout=120000 test/integration/agent.test.mjs
 
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: darwin-guest
-          path: guest/bin/
-          if-no-files-found: error
-
   ci:
     needs: guest
     uses: ai-ecoverse/slicc-shared-web/.github/workflows/pipeline.yml@v3.0.0
     secrets: inherit
     with:
       test-glob: test/integration/*.test.mjs
-      artifacts: darwin-guest
-      test: mkdir -p guest/bin && find "$SLICC_ARTIFACTS" -type f -exec cp {} guest/bin/ \; && test -s guest/bin/slicc-darwin-agent && npm test
       shards: 1
       timeout-minutes: 40
       review-prompt: |
