@@ -318,6 +318,8 @@ async function boot({ wasmUrl, assets, snapshot }) {
   self.postMessage({
     type: 'ready',
     guest: manifest.guest,
+    prompt: manifest.coldBoot?.prompt,
+    setup: manifest.guest?.setup,
     ...loaded,
     totalMs: performance.now() - started,
     ramMib: stats().ramMib,

@@ -54,7 +54,7 @@ jobs:
     with:
       test-glob: test/integration/*.test.mjs
       artifacts: darwin-guest
-      test: mkdir -p guest/bin && cp "$SLICC_ARTIFACTS"/darwin-guest/* guest/bin/ && npm test
+      test: mkdir -p guest/bin && find "$SLICC_ARTIFACTS" -type f -exec cp {} guest/bin/ \; && test -s guest/bin/slicc-darwin-agent && npm test
       shards: 1
       timeout-minutes: 40
       review-prompt: |

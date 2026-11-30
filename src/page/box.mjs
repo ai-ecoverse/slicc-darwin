@@ -23,6 +23,12 @@ export const NET_UP = [
   `/bin/launchctl load ${DAEMONS.map((name) => `/System/Library/LaunchDaemons/${name}.plist`).join(' ')}`,
 ].join(' && ');
 export const FETCH_TRIES = 30;
+
+export function setupOf(setup) {
+  return Array.isArray(setup) && setup.length && setup.every((line) => typeof line === 'string')
+    ? setup.join(' && ')
+    : NET_UP;
+}
 export const COLD_MS = 600000;
 export const AGENT_MS = 120000;
 export const TAKE_MS = 60000;
@@ -89,7 +95,7 @@ async function startAgent(box, restored) {
     const stale = box.agentPid ? `kill ${box.agentPid} 2>/dev/null; ` : '';
     await run(`${stale}${AGENT_PATH} ${AGENT_AT.host} ${AGENT_AT.port}`);
   } else {
-    await run(NET_UP);
+    await run(setupOf(box.setup));
     const part = `${AGENT_PATH}.part`;
     const size = ctx.agent.byteLength;
     const fetched = await exec(
@@ -184,19 +190,21 @@ async function launch(ctx, warm) {
     saving: false,
     active: 0,
   };
-  const prompt = warm ? null : prompted(hub, PROMPT, ctx.timeouts.cold);
+  let prompt = null;
   const ready = kidoReady(worker, net.handle, (halted) => ctx.halted(box, halted));
   worker.postMessage(
     {
       type: 'boot',
       assets: ctx.assets,
-      wasmUrl: ctx.wasm,
+      wasmUrl: ctx.wasmUrl,
       ...(warm ? { snapshot: warm.bytes } : {}),
     },
     warm ? [warm.bytes] : []
   );
   try {
     const booted = await ready;
+    if (!warm) prompt = prompted(hub, booted.prompt ?? PROMPT, ctx.timeouts.cold);
+    box.setup = booted.setup;
     info.boot = { mode: booted.mode, ms: Math.round(now() - began) };
     if (prompt) info.boot.promptMs = Math.round((await prompt.done).ms);
     const agentAt = now();
@@ -219,10 +227,12 @@ async function launch(ctx, warm) {
 
 async function boot(ctx) {
   ctx.info.state = 'booting';
-  const guest = await ctx.guest();
+  const found = await ctx.resolve();
+  ctx.wasmUrl = found.wasm;
+  ctx.assets = found.assets;
   const [agent, ...frameworks] = await Promise.all([
-    bytesAt(ctx.fetch, guest.agent),
-    ...guest.frameworks.map(async ({ url, path }) => ({
+    bytesAt(ctx.fetch, found.agent),
+    ...found.frameworks.map(async ({ url, path }) => ({
       path,
       bytes: await bytesAt(ctx.fetch, url),
     })),
@@ -230,7 +240,7 @@ async function boot(ctx) {
   ctx.agent = agent;
   ctx.frameworks = frameworks;
   const sums = await Promise.all([agent, ...frameworks.map(({ bytes }) => bytes)].map(sha256));
-  ctx.key = [...sums, await ctx.identity()].join(' ');
+  ctx.key = [...sums, found.identity].join(' ');
   const warm = ctx.warm ? await readWarm(ctx.root, ctx.key) : null;
   if (!warm) return launch(ctx, null);
   try {
@@ -353,10 +363,7 @@ export function createBox({
   kernel,
   root,
   dial,
-  wasm,
-  assets,
-  guest,
-  identity = async () => '',
+  resolve,
   installed = async () => [],
   worker = () => new Worker(new URL('./kido-worker.js', import.meta.url), { type: 'module' }),
   fetch: fetcher = (url) => fetch(url),
@@ -373,10 +380,7 @@ export function createBox({
     kernel,
     root,
     dial,
-    wasm,
-    assets,
-    guest,
-    identity,
+    resolve,
     installed,
     worker,
     fetch: fetcher,

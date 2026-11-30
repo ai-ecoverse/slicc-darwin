@@ -40,18 +40,31 @@ export function guestFiles(host, manifest) {
   };
 }
 
+export function engineFiles(host, kido, darwin) {
+  const assets = darwin.slicc?.kido?.assets;
+  return {
+    wasm: host.files(KIDO, kido.slicc?.kido?.wasm ?? 'kido_wasm_entry.wasm').href,
+    assets: host.files(DARWIN, assets ? `${assets.replace(/\/+$/, '')}/` : '').href,
+  };
+}
+
+export async function resolved(host, fetcher) {
+  const [kido, darwin, guest] = await Promise.all(
+    [KIDO, DARWIN, GUEST].map((pkg) => manifestOf(host, pkg, fetcher))
+  );
+  return {
+    ...engineFiles(host, kido, darwin),
+    ...guestFiles(host, guest),
+    identity: identity(kido, darwin, guest),
+  };
+}
+
 export function boxOptions(host, fetcher = (url) => fetch(url)) {
   return {
     kernel: () => host.kernel(),
     root: host.root,
     dial: (to, port) => host.network.dial(to, port),
-    wasm: host.files(KIDO, 'kido_wasm_entry.wasm').href,
-    assets: new URL('./', host.files(DARWIN, 'manifest.json')).href,
-    guest: async () => guestFiles(host, await manifestOf(host, GUEST, fetcher)),
-    identity: async () =>
-      identity(
-        ...(await Promise.all([KIDO, DARWIN, GUEST].map((pkg) => manifestOf(host, pkg, fetcher))))
-      ),
+    resolve: () => resolved(host, fetcher),
     installed: () => installed(host),
     fetch: fetcher,
     log: (line) => host.log(`darwin: ${line}`),

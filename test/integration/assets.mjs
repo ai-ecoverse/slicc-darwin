@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -65,18 +65,19 @@ async function manifestOf(path, value) {
 
 export async function wasmKido() {
   const dir = join(cache, 'wasm-kido');
-  const wasm = await download(WASM, join(dir, 'kido_wasm_entry.wasm'));
+  const wasm = await download(WASM, join(dir, 'lib', 'kido_wasm_entry.wasm'));
   if (sha(wasm) !== KIDO_WASM_SHA256) throw new Error(`kido_wasm_entry.wasm is ${sha(wasm)}`);
   await manifestOf(join(dir, 'package.json'), {
     name: '@ai-ecoverse/wasm-kido',
     version: '0.3.1-0',
-    slicc: { kido: { abi: 1, commit: KIDO_RELEASE } },
+    slicc: { kido: { wasm: 'lib/kido_wasm_entry.wasm', version: '0.3.1', commit: KIDO_RELEASE } },
   });
   return dir;
 }
 
 export async function kidoDarwin() {
-  const dir = join(cache, 'kido-darwin');
+  const top = join(cache, 'kido-darwin');
+  const dir = join(top, 'share', 'darwin');
   const manifest = JSON.parse(
     await download(`${KIDO_ASSETS}manifest.json`, join(cache, 'r4', 'manifest.json'))
   );
@@ -92,11 +93,14 @@ export async function kidoDarwin() {
     const path = disk.chunkPathTemplate.replace('{idx}', String(index));
     await download(`${KIDO_ASSETS}${path}`, join(dir, path));
   });
-  await manifestOf(join(dir, 'package.json'), {
+  await manifestOf(join(top, 'package.json'), {
     name: '@ai-ecoverse/kido-darwin',
     version: '26.5.0-r4',
+    slicc: {
+      kido: { assets: 'share/darwin', manifest: 'share/darwin/manifest.json', boot: 'cold' },
+    },
   });
-  return dir;
+  return top;
 }
 
 export async function curlMacos() {
@@ -144,12 +148,31 @@ export async function guestAgent() {
   return dir;
 }
 
+export const TARBALLS = process.env.SLICC_KIDO_TARBALLS;
+
+async function unpacked(prefix) {
+  const name = (await readdir(TARBALLS)).find(
+    (file) => file.startsWith(prefix) && file.endsWith('.tgz')
+  );
+  if (!name) throw new Error(`SLICC_KIDO_TARBALLS has no ${prefix}*.tgz`);
+  const dir = join(cache, 'tarballs', name.replace(/\.tgz$/, ''));
+  if (!(await have(join(dir, 'package', 'package.json')))) {
+    await mkdir(dir, { recursive: true });
+    await promisify(execFile)('tar', ['xzf', join(TARBALLS, name)], { cwd: dir });
+  }
+  return join(dir, 'package');
+}
+
 export async function assets() {
-  const [kido, darwin, guest, curl] = await Promise.all([
-    wasmKido(),
-    kidoDarwin(),
-    guestAgent(),
-    curlMacos(),
-  ]);
+  const [kido, darwin, guest, curl] = await Promise.all(
+    TARBALLS
+      ? [
+          unpacked('ai-ecoverse-wasm-kido-'),
+          unpacked('ai-ecoverse-kido-darwin-'),
+          unpacked('ai-ecoverse-kido-guest-agent-'),
+          curlMacos(),
+        ]
+      : [wasmKido(), kidoDarwin(), guestAgent(), curlMacos()]
+  );
   return { kido, darwin, guest, curl };
 }
