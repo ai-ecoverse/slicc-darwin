@@ -43,8 +43,8 @@ async function walk(dir) {
 async function packed() {
   const dir = await mkdtemp(join(tmpdir(), 'slicc-darwin-pack-'));
   const run = promisify(execFile);
-  const { stdout } = await run('npm', ['pack', '--pack-destination', dir, '--json'], { cwd: REPO });
-  const [{ filename }] = JSON.parse(stdout.slice(stdout.search(/^\[/m)));
+  await run('npm', ['pack', '--pack-destination', dir], { cwd: REPO });
+  const filename = (await readdir(dir)).find((name) => name.endsWith('.tgz'));
   await run('tar', ['xzf', filename], { cwd: dir });
   return { dir, root: join(dir, 'package') };
 }
