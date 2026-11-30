@@ -104,6 +104,27 @@ test('boots Darwin cold, saves its own warm snapshot, runs curl, and comes back 
   const uploaded = (await info(page)).uploads.map((upload) => upload.bytes);
   assert.ok(uploaded.includes(CURL.bytes), JSON.stringify(uploaded));
 
+  const impostor = await run(page, {
+    argv: [
+      'sh',
+      '-c',
+      "for name in agent.slicc-darwin.invalid agent-00000000000000000000000000000000.slicc-darwin.invalid; do (printf '\\060\\000\\000\\000\\0019'; sleep 1) | netcat $name 2 >/dev/null 2>&1; done",
+    ],
+    file: 'sh',
+  });
+  assert.equal(impostor.code, 0, impostor.stderr);
+  assert.deepEqual((await info(page)).refused, [
+    'agent.slicc-darwin.invalid:2',
+    'agent-00000000000000000000000000000000.slicc-darwin.invalid:2',
+  ]);
+  const after = await run(page, { argv: ['echo', 'still mine'], file: 'echo' });
+  assert.equal(after.stdout, 'still mine\n');
+
+  const COPY = `${DEMO}/curl-copy`;
+  await page.evaluate((path) => globalThis.darwin.place(path, '/files/curl-macos'), COPY);
+  const copied = await run(page, { argv: ['./curl-copy', '--version'], file: COPY });
+  assert.match(copied.stdout, /^curl 8\.23\.0/, copied.stderr);
+
   const config = 'url = "http://registry.example.test/unkernel"\n';
   const fetched = await run(page, {
     argv: ['./curl-macos', '-s', '-K', '-'],

@@ -3,7 +3,7 @@ import { refuse } from '@ai-ecoverse/slicc-runtime/page';
 import { sniff } from '@ai-ecoverse/slicc-runtime/sniff';
 import { AGENT, darwinSignal, exitOf, guestEnv, helloPayload, sendFile, text } from './agent.mjs';
 import { consoleHub, prompted, shell } from './console.mjs';
-import { AGENT_AT, BOOTSTRAP, wireNet } from './net.mjs';
+import { AGENT_PORT, BOOTSTRAP, newToken, wireNet } from './net.mjs';
 import { dropWarm, readWarm, writeWarm } from './warm.mjs';
 
 export const CACHE = '/var/slicc/cache';
@@ -91,9 +91,10 @@ async function startAgent(box, restored) {
     const said = await exec(command, { timeout: ctx.timeouts.agent });
     if (said.exitCode !== 0) throw new Error(`the guest agent didn't start: ${said.stdout.trim()}`);
   };
+  const agent = `${AGENT_PATH} ${net.enroll(ctx.token())} ${AGENT_PORT}`;
   if (restored) {
     const stale = box.agentPid ? `kill ${box.agentPid} 2>/dev/null; ` : '';
-    await run(`${stale}${AGENT_PATH} ${AGENT_AT.host} ${AGENT_AT.port}`);
+    await run(`${stale}${agent}`);
   } else {
     await run(setupOf(box.setup));
     const part = `${AGENT_PATH}.part`;
@@ -104,9 +105,7 @@ async function startAgent(box, restored) {
     );
     if (Number(fetched.stdout.trim()) !== size)
       throw new Error(`the guest got ${fetched.stdout.trim()} of the agent's ${size} bytes`);
-    await run(
-      `chmod 755 ${AGENT_PATH}.part && mv ${AGENT_PATH}.part ${AGENT_PATH} && ${AGENT_PATH} ${AGENT_AT.host} ${AGENT_AT.port}`
-    );
+    await run(`chmod 755 ${AGENT_PATH}.part && mv ${AGENT_PATH}.part ${AGENT_PATH} && ${agent}`);
   }
   const link = await take(box);
   box.agentPid = link.pid;
@@ -175,7 +174,12 @@ async function launch(ctx, warm) {
   const began = now();
   const worker = ctx.worker();
   const hub = consoleHub(worker);
-  const net = wireNet(worker, { dial: ctx.dial, log: ctx.log, connects: info.connects });
+  const net = wireNet(worker, {
+    dial: ctx.dial,
+    log: ctx.log,
+    connects: info.connects,
+    refused: info.refused,
+  });
   net.serve(ctx.agent);
   const box = {
     ctx,
@@ -282,10 +286,10 @@ async function program(box, file, argv0) {
   const name = file.split('/').at(-1);
   const { hash, bytes } = await fileHash(box.ctx, file, argv0);
   const path = `${CACHE}/${hash}/${name}`;
-  if (!box.cached.has(hash)) {
+  if (!box.cached.has(path)) {
     const data = bytes ?? new Uint8Array(await (await box.ctx.kernel()).fs.readFile(file));
     await upload(box, path, data, 0o755);
-    box.cached.add(hash);
+    box.cached.add(path);
     box.fresh = true;
   }
   return { path, prefix: [] };
@@ -293,6 +297,7 @@ async function program(box, file, argv0) {
 
 async function pumpStdin(link, stdin) {
   const input = stdin.getReader();
+  link.input = input;
   for (;;) {
     const { done, value } = await input.read().catch(() => ({ done: true }));
     if (done || link.closed) break;
@@ -352,6 +357,7 @@ async function runIn(box, request) {
     } finally {
       unwatch();
       link.end();
+      link.input?.cancel().catch(() => {});
     }
   } finally {
     box.active--;
@@ -364,6 +370,7 @@ export function createBox({
   root,
   dial,
   resolve,
+  token = () => newToken(),
   installed = async () => [],
   worker = () => new Worker(new URL('./kido-worker.js', import.meta.url), { type: 'module' }),
   fetch: fetcher = (url) => fetch(url),
@@ -372,7 +379,15 @@ export function createBox({
   now = () => performance.now(),
   timeouts = {},
 }) {
-  const info = { state: 'off', boot: null, agentMs: null, uploads: [], connects: [], warm: null };
+  const info = {
+    state: 'off',
+    boot: null,
+    agentMs: null,
+    uploads: [],
+    connects: [],
+    refused: [],
+    warm: null,
+  };
   let started = null;
   let current = null;
   const ctx = {
@@ -381,6 +396,7 @@ export function createBox({
     root,
     dial,
     resolve,
+    token,
     installed,
     worker,
     fetch: fetcher,

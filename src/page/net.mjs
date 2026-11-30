@@ -3,7 +3,15 @@ import { AGENT, frame, reader } from './agent.mjs';
 export const HOST = '10.0.2.2';
 export const DOMAIN = '.slicc-darwin.invalid';
 export const BOOTSTRAP = { host: `boot${DOMAIN}`, port: 1 };
-export const AGENT_AT = { host: `agent${DOMAIN}`, port: 2 };
+export const AGENT_PORT = 2;
+
+export function agentName(token) {
+  return `agent-${token}${DOMAIN}`;
+}
+
+export function newToken(random = (bytes) => crypto.getRandomValues(bytes)) {
+  return [...random(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
 export const REFUSED = 0x42;
 
 export function agentLink(worker, id) {
@@ -87,11 +95,12 @@ export function proxied(worker, dial, { id, host, port }, log, forget = () => {}
   };
 }
 
-export function wireNet(worker, { dial, log = () => {}, connects = [] }) {
+export function wireNet(worker, { dial, log = () => {}, connects = [], refused = [] }) {
   const links = new Map();
   const idle = [];
   const waiting = [];
   let agentBytes = null;
+  let agentHost = null;
   const offer = (link) => {
     const next = waiting.shift();
     if (next) next(link);
@@ -104,14 +113,16 @@ export function wireNet(worker, { dial, log = () => {}, connects = [] }) {
       const data = agentBytes.slice();
       post({ type: 'net-data', id, data }, [data.buffer]);
       post({ type: 'net-end', id });
-    } else if (host === AGENT_AT.host && port === AGENT_AT.port) {
+    } else if (agentHost && host === agentHost && port === AGENT_PORT) {
       const link = agentLink(worker, id);
       links.set(id, link);
       void link.ready.then((ready) => {
         if (!ready.closed) offer(ready);
       });
-    } else if (host === HOST || host.endsWith(DOMAIN)) post({ type: 'net-refuse', id });
-    else
+    } else if (host === HOST || host.endsWith(DOMAIN)) {
+      refused.push(`${host}:${port}`);
+      post({ type: 'net-refuse', id });
+    } else
       links.set(
         id,
         proxied(worker, dial, { id, host, port }, log, () => links.delete(id))
@@ -132,6 +143,10 @@ export function wireNet(worker, { dial, log = () => {}, connects = [] }) {
     handle,
     serve(bytes) {
       agentBytes = bytes;
+    },
+    enroll(token) {
+      agentHost = agentName(token);
+      return agentHost;
     },
     take: () =>
       idle.length ? Promise.resolve(idle.shift()) : new Promise((resolve) => waiting.push(resolve)),
