@@ -94,7 +94,7 @@
     "@ai-ecoverse/slicc-cdp": "2.14.0",
     "@ai-ecoverse/slicc-kernel": "1.200.20",
     "@ai-ecoverse/slicc-runtime": "1.0.11",
-    "@ai-ecoverse/slicc-shared-web": "3.5.5",
+    "@ai-ecoverse/slicc-shared-web": "3.6.0",
     "@biomejs/biome": "2.6.9",
     "lefthook": "2.2.4",
     "monocart-coverage-reports": "3.3.1",
