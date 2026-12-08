@@ -44,7 +44,7 @@ jobs:
 
   ci:
     needs: guest
-    uses: ai-ecoverse/slicc-shared-web/.github/workflows/pipeline.yml@v3.9.1
+    uses: ai-ecoverse/slicc-shared-web/.github/workflows/pipeline.yml@v3.9.3
     secrets: inherit
     with:
       test-glob: test/integration/*.test.mjs
