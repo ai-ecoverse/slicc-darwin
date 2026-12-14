@@ -98,7 +98,7 @@
     "@biomejs/biome": "2.6.10",
     "lefthook": "2.3.2",
     "monocart-coverage-reports": "3.3.1",
-    "semantic-release": "26.0.1"
+    "semantic-release": "26.0.2"
   },
   "dependencies": {
     "@ai-ecoverse/kido-darwin": "26.5.20261129-1",
