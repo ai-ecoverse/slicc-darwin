@@ -7,6 +7,7 @@ import { activate } from '../../dist/page.mjs';
 
 const ROOT = '/opt/slicc/runtimes/node_modules/@ai-ecoverse/slicc-darwin';
 const DEMO = '/home/demo';
+const PRIVATE = '/root/tool';
 const decoder = new TextDecoder();
 const seen = [];
 let kernel;
@@ -44,6 +45,11 @@ async function fakeRun(request) {
     machine: request.info?.machine ?? null,
   });
   const [mode] = request.args;
+  if (mode === 'read') {
+    const got = await request.files.read([request.file, PRIVATE]);
+    await request.stdout(new TextEncoder().encode(got.map(({ path }) => `${path}\n`).join('')));
+    return { code: request.files.stamps.length };
+  }
   if (mode === 'refuse') throw refuse('./prog: refused by the box\n');
   if (mode === 'signal') return { signal: 15 };
   const chunks = [];
@@ -63,7 +69,6 @@ async function fakeRun(request) {
 
 before(async () => {
   kernel = await createNodeKernel({
-    users: 'off',
     commands: { append: ['/opt/slicc/runtimes/node_modules'] },
     facades: { darwin: { port: 7403 } },
   });
@@ -98,6 +103,8 @@ before(async () => {
     ]),
     { mode: 0o755 }
   );
+  await kernel.writeFile(PRIVATE, machO(0x0100000c, 0), { mode: 0o700 });
+  await kernel.users.add({ name: 'someone' });
   const elf = new Uint8Array(4096);
   elf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]);
   new DataView(elf.buffer).setUint16(16, 2, true);
@@ -125,6 +132,15 @@ test('darwin runs a program through the facade, with stdin, stdout, stderr and i
   assert.equal(last.file, `${DEMO}/curl-macos`);
   assert.equal(last.cwd, DEMO);
   assert.equal(last.machine, 'arm64');
+});
+
+test('the page gets files as the user who runs darwin', async () => {
+  const run = (user) => kernel.run(['darwin', './curl-macos', 'read'], { cwd: DEMO, user });
+  const root = await run('root');
+  assert.equal(root.stdout, `${DEMO}/curl-macos\n${PRIVATE}\n`, root.stderr);
+  const other = await run('someone');
+  assert.equal(other.stdout, `${DEMO}/curl-macos\n`, other.stderr);
+  assert.equal(other.status, 1);
 });
 
 test('darwin passes a bare name to the box unresolved', async () => {

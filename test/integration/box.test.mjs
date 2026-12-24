@@ -51,6 +51,10 @@ test('boots Darwin cold, saves its own warm snapshot, runs curl, and comes back 
   assert.equal(cold.warm.state, 'saved', JSON.stringify(cold.warm));
   t.diagnostic(`warm snapshot: ${cold.warm.bytes} bytes in ${cold.warm.ms} ms`);
 
+  assert.deepEqual(await page.evaluate(() => globalThis.darwin.state.commands), [
+    'chmod 700 /var/cache/slicc-darwin',
+  ]);
+
   const failed = await run(page, { argv: ['sh', '-c', 'echo oops >&2; exit 3'], file: 'sh' });
   assert.deepEqual([failed.code, failed.stdout, failed.stderr], [3, '', 'oops\n']);
 
@@ -92,6 +96,18 @@ test('boots Darwin cold, saves its own warm snapshot, runs curl, and comes back 
   const intel = await run(page, { argv: ['./x86-tool'], file: '/home/demo/x86-tool' });
   assert.equal(intel.refused, true, JSON.stringify(intel));
   assert.match(intel.error, /x86/);
+
+  const script = [...new TextEncoder().encode('#!/bin/sh\necho "ran $1"\n')];
+  await page.evaluate((bytes) => globalThis.darwin.put('/home/a/tool', bytes, 1, 1001), script);
+  for (const [uid, wanted] of [
+    [1002, "darwin: ./tool: this user can't read it\n"],
+    [1001, undefined],
+    [1002, "darwin: ./tool: this user can't read it\n"],
+  ]) {
+    const got = await run(page, { argv: ['./tool', 'a'], file: '/home/a/tool', uid });
+    assert.equal(got.error, wanted, `uid ${uid}: ${JSON.stringify(got)}`);
+    assert.equal(got.stdout, wanted ? undefined : 'ran a\n');
+  }
 
   const pwd = await run(page, { argv: ['pwd'], file: 'pwd', cwd: '/home/demo/deep/er' });
   assert.equal(pwd.stdout, '/home/demo/deep/er\n');

@@ -2,7 +2,14 @@ import { activate } from '/pkg/@ai-ecoverse/slicc-darwin/dist/page.mjs';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-const state = { requests: [], dials: [], logs: [], files: new Map(), refused: new Set() };
+const state = {
+  requests: [],
+  dials: [],
+  logs: [],
+  commands: [],
+  files: new Map(),
+  refused: new Set(),
+};
 
 function concat(parts) {
   const out = new Uint8Array(parts.reduce((sum, part) => sum + part.byteLength, 0));
@@ -52,13 +59,28 @@ const kernel = {
       return { size: file.bytes.byteLength, mtimeMs: file.mtimeMs };
     },
     async readFile(path) {
-      const file = state.files.get(path);
-      if (!file) throw Object.assign(new Error(`${path}: ENOENT`), { code: 'ENOENT' });
-      state.reads = (state.reads ?? 0) + 1;
-      return file.bytes.slice();
+      return state.files.get(path).bytes.slice();
     },
   },
+  async run(argv) {
+    state.commands.push(argv.join(' '));
+    return { status: 0, stdout: '', stderr: '' };
+  },
 };
+
+function filesFor(uid, file) {
+  const readable = (path) => {
+    const found = state.files.get(path);
+    return found && (uid === 0 || (found.uid ?? uid) === uid) ? found : null;
+  };
+  const known = state.files.get(file);
+  return {
+    stamps: known ? [{ path: file, size: known.bytes.byteLength, mtime: known.mtimeMs }] : [],
+    read: async (paths) =>
+      paths.filter(readable).map((path) => ({ path, data: readable(path).bytes.slice() })),
+    write: async () => {},
+  };
+}
 
 const host = {
   kernel: async () => kernel,
@@ -83,8 +105,8 @@ async function place(path, url, mtimeMs = 1) {
   state.files.set(path, { bytes: new Uint8Array(await response.arrayBuffer()), mtimeMs });
 }
 
-function put(path, bytes, mtimeMs = 1) {
-  state.files.set(path, { bytes: new Uint8Array(bytes), mtimeMs });
+function put(path, bytes, mtimeMs = 1, uid = undefined) {
+  state.files.set(path, { bytes: new Uint8Array(bytes), mtimeMs, uid });
 }
 
 function listeners() {
@@ -101,7 +123,15 @@ function listeners() {
   };
 }
 
-async function run({ argv, file, cwd = '/home/demo', env = {}, stdin = '', signalAfter = null }) {
+async function run({
+  argv,
+  file,
+  cwd = '/home/demo',
+  env = {},
+  stdin = '',
+  signalAfter = null,
+  uid = 0,
+}) {
   const out = [];
   const err = [];
   let started = null;
@@ -125,6 +155,8 @@ async function run({ argv, file, cwd = '/home/demo', env = {}, stdin = '', signa
       binfmt: false,
       info: null,
       tty: null,
+      stamp: { uid },
+      files: filesFor(uid, file),
       stdin: input,
       stdout: async (bytes) => out.push(decoder.decode(bytes, { stream: true })),
       stderr: async (bytes) => err.push(decoder.decode(bytes, { stream: true })),
