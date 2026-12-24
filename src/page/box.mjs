@@ -4,7 +4,7 @@ import { sniff } from '@ai-ecoverse/slicc-runtime/sniff';
 import { AGENT, darwinSignal, exitOf, guestEnv, helloPayload, sendFile, text } from './agent.mjs';
 import { consoleHub, prompted, shell } from './console.mjs';
 import { AGENT_PORT, BOOTSTRAP, newToken, wireNet } from './net.mjs';
-import { dropWarm, readWarm, writeWarm } from './warm.mjs';
+import { closeWarm, dropWarm, readWarm, writeWarm } from './warm.mjs';
 
 export const CACHE = '/var/slicc/cache';
 export const AGENT_PATH = '/var/slicc/slicc-darwin-agent';
@@ -245,6 +245,12 @@ async function boot(ctx) {
   ctx.frameworks = frameworks;
   const sums = await Promise.all([agent, ...frameworks.map(({ bytes }) => bytes)].map(sha256));
   ctx.key = [...sums, found.identity].join(' ');
+  if (ctx.warm)
+    await closeWarm(ctx.root, ctx.kernel).catch(async (error) => {
+      ctx.log(`no warm snapshot: ${error.message}`);
+      ctx.warm = false;
+      await dropWarm(ctx.root);
+    });
   const warm = ctx.warm ? await readWarm(ctx.root, ctx.key) : null;
   if (!warm) return launch(ctx, null);
   try {
@@ -268,26 +274,36 @@ export async function admit(ctx, argv0, bytes) {
   throw refuse(explain({ argv0, info, installed }) ?? `darwin: ${argv0}: not a macOS program\n`);
 }
 
-async function fileHash(ctx, path, argv0) {
-  const fs = (await ctx.kernel()).fs;
-  const st = await fs.stat(path);
-  const stamp = `${path}\0${st.size}\0${st.mtimeMs ?? st.mtime}`;
-  const known = ctx.hashes.get(stamp);
+async function bytesOf({ file, files }, argv0) {
+  const [found] = await files.read([file]);
+  if (!found) throw refuse(`darwin: ${argv0}: this user can't read it\n`);
+  return found.data;
+}
+
+function versionOf({ file, files, stamp }) {
+  const known = files.stamps.find(({ path }) => path === file);
+  return known && JSON.stringify([stamp.uid, file, known.size, known.mtime]);
+}
+
+async function fileHash(ctx, request, argv0) {
+  const version = versionOf(request);
+  const known = version && ctx.hashes.get(version);
   if (known) return { hash: known, bytes: null };
-  const bytes = new Uint8Array(await fs.readFile(path));
+  const bytes = await bytesOf(request, argv0);
   await admit(ctx, argv0, bytes);
   const hash = await sha256(bytes);
-  ctx.hashes.set(stamp, hash);
+  if (version) ctx.hashes.set(version, hash);
   return { hash, bytes };
 }
 
-async function program(box, file, argv0) {
+async function program(box, request, argv0) {
+  const { file } = request;
   if (!file.includes('/')) return { path: '/usr/bin/env', prefix: [file] };
   const name = file.split('/').at(-1);
-  const { hash, bytes } = await fileHash(box.ctx, file, argv0);
+  const { hash, bytes } = await fileHash(box.ctx, request, argv0);
   const path = `${CACHE}/${hash}/${name}`;
   if (!box.cached.has(path)) {
-    const data = bytes ?? new Uint8Array(await (await box.ctx.kernel()).fs.readFile(file));
+    const data = bytes ?? (await bytesOf(request, argv0));
     await upload(box, path, data, 0o755);
     box.cached.add(path);
     box.fresh = true;
@@ -332,14 +348,14 @@ function forward(link, request) {
   };
 }
 
-async function runIn(box, request) {
+export async function runIn(box, request) {
   const { ctx } = box;
   const { file, args = [], cwd = '/', env = {} } = request;
   const argv0 = request.argv0 ?? file;
   const asked = ctx.now();
   box.active++;
   try {
-    const target = await program(box, file, argv0);
+    const target = await program(box, request, argv0);
     const link = await take(box);
     const result = outcome(ctx, link, request, asked);
     const unwatch = forward(link, request);

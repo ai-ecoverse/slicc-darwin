@@ -8,6 +8,12 @@ async function warmDir(root, create = false) {
   return dir;
 }
 
+export async function closeWarm(root, kernel) {
+  await warmDir(root, true);
+  const done = await (await kernel()).run(['chmod', '700', `/${WARM_DIR}`]);
+  if (done.status !== 0) throw new Error(`chmod: ${done.stderr.trim()}`);
+}
+
 export async function readWarm(root, key) {
   try {
     const dir = await warmDir(root);
