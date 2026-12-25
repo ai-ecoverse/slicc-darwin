@@ -64,6 +64,7 @@ async function until(conn, type) {
 
 before(async () => {
   if (skip) return;
+  await stat(AGENT_BIN);
   scratch = await mkdtemp(join(tmpdir(), 'slicc-darwin-agent-'));
   server = createServer((socket) => {
     sockets.add(socket);
