@@ -14,7 +14,9 @@ const AGENT_BIN = fileURLToPath(new URL('../../guest/bin/slicc-darwin-agent', im
 const native = process.platform === 'darwin' && process.arch === 'arm64';
 const skip = !native
   ? 'the guest agent is a macOS arm64 program'
-  : !existsSync(AGENT_BIN) && 'guest/bin/slicc-darwin-agent is missing: npm run guest';
+  : !process.env.CI &&
+    !existsSync(AGENT_BIN) &&
+    'guest/bin/slicc-darwin-agent is missing: npm run guest';
 
 let server;
 let child;
@@ -62,6 +64,7 @@ async function until(conn, type) {
 
 before(async () => {
   if (skip) return;
+  await stat(AGENT_BIN);
   scratch = await mkdtemp(join(tmpdir(), 'slicc-darwin-agent-'));
   server = createServer((socket) => {
     sockets.add(socket);
