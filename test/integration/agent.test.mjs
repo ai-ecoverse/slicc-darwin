@@ -14,7 +14,9 @@ const AGENT_BIN = fileURLToPath(new URL('../../guest/bin/slicc-darwin-agent', im
 const native = process.platform === 'darwin' && process.arch === 'arm64';
 const skip = !native
   ? 'the guest agent is a macOS arm64 program'
-  : !existsSync(AGENT_BIN) && 'guest/bin/slicc-darwin-agent is missing: npm run guest';
+  : !process.env.CI &&
+    !existsSync(AGENT_BIN) &&
+    'guest/bin/slicc-darwin-agent is missing: npm run guest';
 
 let server;
 let child;
