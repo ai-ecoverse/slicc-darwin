@@ -95,7 +95,7 @@
     "@ai-ecoverse/slicc-kernel": "1.227.29",
     "@ai-ecoverse/slicc-runtime": "1.0.13",
     "@ai-ecoverse/slicc-shared-web": "3.19.0",
-    "@biomejs/biome": "2.6.11",
+    "@biomejs/biome": "2.6.12",
     "lefthook": "2.3.3",
     "monocart-coverage-reports": "3.3.2",
     "semantic-release": "26.0.2"
