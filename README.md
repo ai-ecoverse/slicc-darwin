@@ -1,5 +1,7 @@
 # slicc-darwin
 
+![The evolution of Sliccy in five steps, from a melted puddle to a felt ice-cream cone](https://raw.githubusercontent.com/ai-ecoverse/slicc-darwin/main/docs/hero.webp)
+
 `@ai-ecoverse/slicc-darwin` runs macOS arm64 programs from seven's shell. It is one of SLICC's optional runtimes: nothing of it ships with seven, and it installs from **Install / Update → Optional packages → macOS** (or `pnpm add -g @ai-ecoverse/slicc-darwin`). Once it's installed, `./curl-macos --version` in seven's bash runs an unmodified macOS curl in a Darwin VM in the browser.
 
 The VM is [kido](https://kido.sh)'s AArch64 VMM ([kido-sh/kido-wasm](https://github.com/kido-sh/kido-wasm)), compiled to wasm, booting XNU and KidoDarwin 26.5 (`Darwin 25.5.0 arm64`). It is slow (an interpreter at about 100 MIPS, a process spawn costs about 0.4 s) and can't run Apple's own arm64e binaries, x86_64 programs or GUI apps. It's for the odd macOS-only command-line tool, not for work that a Linux or wasm tool can do.
