@@ -30,6 +30,7 @@ export function setupOf(setup) {
     : NET_UP;
 }
 export const JIT_SWITCH = 'SLICC_DARWIN_JIT';
+export const WEBKIT = 'Apple Computer, Inc.';
 export const COLD_MS = 600000;
 export const AGENT_MS = 120000;
 export const TAKE_MS = 60000;
@@ -408,6 +409,7 @@ export function createBox({
   warm = true,
   now = () => performance.now(),
   date = () => Date.now(),
+  vendor = globalThis.navigator?.vendor,
   timeouts = {},
 }) {
   const info = {
@@ -452,7 +454,7 @@ export function createBox({
   const api = {
     info,
     start(env = {}) {
-      if (!started) ctx.jit = env[JIT_SWITCH] !== '0';
+      if (!started) ctx.jit = env[JIT_SWITCH] ? env[JIT_SWITCH] !== '0' : vendor !== WEBKIT;
       started ??= boot(ctx).then(
         (box) => {
           current = box;
