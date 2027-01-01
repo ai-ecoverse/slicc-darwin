@@ -87,16 +87,17 @@ function snapshotOf(worker) {
   });
 }
 
-function seeded(bytes) {
-  const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
-  return `echo ${hex} >/dev/random`;
-}
-
 async function setDate(box) {
   const { ctx } = box;
   await box.exec(`date -u @${Math.floor(ctx.date() / 1000)} >/dev/null`, {
     timeout: ctx.timeouts.agent,
   });
+}
+
+async function freshen({ exec, ctx }) {
+  const hex = [...ctx.seed()].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  const said = await exec(`echo ${hex} >/dev/random`, { timeout: ctx.timeouts.agent });
+  if (said.exitCode !== 0) throw new Error(said.stdout.trim());
 }
 
 async function startAgent(box, restored) {
@@ -105,7 +106,9 @@ async function startAgent(box, restored) {
     const said = await exec(command, { timeout: ctx.timeouts.agent });
     if (said.exitCode !== 0) throw new Error(`the guest agent didn't start: ${said.stdout.trim()}`);
   };
-  await run(seeded(ctx.seed()));
+  await freshen(box).catch((error) => {
+    throw new Error(`the guest got no fresh random numbers: ${error.message}`);
+  });
   const agent = `${AGENT_PATH} ${net.enroll(ctx.token())} ${AGENT_PORT}`;
   if (restored) {
     const stale = box.agentPid ? `kill ${box.agentPid} 2>/dev/null; ` : '';

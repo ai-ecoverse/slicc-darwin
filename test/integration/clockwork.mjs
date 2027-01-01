@@ -58,6 +58,14 @@ const dir = {
   }),
   removeEntry: async () => {},
 };
+function refusing(times) {
+  let left = times;
+  return () => {
+    if (left-- > 0) throw new Error('no bytes');
+    return crypto.getRandomValues(new Uint8Array(32));
+  };
+}
+
 const start = files['warm.json'] ? 'warm' : 'cold';
 const box = createBox({
   kernel: async () => ({ run: async () => ({ status: 0 }) }),
@@ -69,13 +77,17 @@ const box = createBox({
   token: () => TOKENS[start],
   date: () => DATE,
   ...(workerData.seed ? { seed: () => workerData.seed } : {}),
+  ...(workerData.refuse ? { seed: refusing(workerData.refuse) } : {}),
   worker: () => ({
     addEventListener: (name, listen) => {
       if (name === 'message') outbox.add(listen);
     },
     removeEventListener: (_, listen) => outbox.delete(listen),
     postMessage: (data) => inbox.push(data),
-    terminate() {},
+    terminate() {
+      outbox.clear();
+      inbox.length = 0;
+    },
   }),
 });
 const out = [];
@@ -92,6 +104,10 @@ const ended = box
     started() {},
     on: () => () => {},
   })
+  .then(
+    () => null,
+    (error) => error.message
+  )
   .finally(() => {
     done = true;
   });
@@ -104,6 +120,6 @@ while (!done) {
   pump = null;
   next?.();
 }
-await ended;
-parentPort.postMessage({ said: out.join(''), mode: box.info.boot.mode, files });
+const error = await ended;
+parentPort.postMessage({ said: out.join(''), mode: box.info.boot?.mode, files, error });
 process.exit(0);
