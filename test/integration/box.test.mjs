@@ -48,12 +48,23 @@ test('boots Darwin cold, saves its own warm snapshot, runs curl, and comes back 
   assert.equal(uname.stdout, 'Darwin arm64\n', uname.stderr);
   assert.equal(uname.code, 0);
   assert.equal(cold.boot.mode, 'cold');
+  assert.equal(cold.jit, 'on', JSON.stringify(cold));
   assert.equal(cold.warm.state, 'saved', JSON.stringify(cold.warm));
   t.diagnostic(`warm snapshot: ${cold.warm.bytes} bytes in ${cold.warm.ms} ms`);
 
   assert.deepEqual(await page.evaluate(() => globalThis.darwin.state.commands), [
     'chmod 700 /var/cache/slicc-darwin',
   ]);
+
+  const clock = async () => {
+    const said = await run(page, { argv: ['date', '+%s'], file: 'date' });
+    assert.ok(Math.abs(Number(said.stdout) - Date.now() / 1000) < 60, said.stdout);
+  };
+  await clock();
+  const LOOP = 'for n in 1 2 3 4 5 6 7 8 9 10; do ls / | wc -l; done | uniq -c';
+  const ten = await run(page, { argv: ['sh', '-c', LOOP], file: 'sh' });
+  t.diagnostic(`ten times ls | wc: ${ten.ms} ms`);
+  assert.match(ten.stdout, /^ *10 +\d+\n$/, ten.stderr);
 
   const failed = await run(page, { argv: ['sh', '-c', 'echo oops >&2; exit 3'], file: 'sh' });
   assert.deepEqual([failed.code, failed.stdout, failed.stderr], [3, '', 'oops\n']);
@@ -185,4 +196,17 @@ test('boots Darwin cold, saves its own warm snapshot, runs curl, and comes back 
   assert.equal(warm.warm.state, 'restored');
   assert.deepEqual(warm.uploads, []);
   assert.equal(again.stdout, 'hello from registry.example.test/unkernel\n', again.stderr);
+  assert.equal(warm.jit, 'on');
+  await clock();
+
+  await page.evaluate(() => globalThis.darwin.fresh());
+  const plain = await run(page, {
+    argv: ['sh', '-c', LOOP],
+    file: 'sh',
+    env: { SLICC_DARWIN_JIT: '0' },
+  });
+  t.diagnostic(`ten times ls | wc, interpreted: ${plain.ms} ms`);
+  assert.equal(plain.stdout, ten.stdout, plain.stderr);
+  const interpreted = await info(page);
+  assert.deepEqual([interpreted.jit, interpreted.boot.mode], ['off', 'warm']);
 });
