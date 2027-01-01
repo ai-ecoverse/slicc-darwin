@@ -1,4 +1,7 @@
+import { createJit } from './jit.mjs';
+
 const BATCH = 250000;
+const NAP = 8;
 const IDLE = 1;
 const COMPRESSION = { raw: 0, lz4: 1, deflate: 2 };
 const CONNECT = 1;
@@ -9,6 +12,16 @@ const CREDITS = 32;
 const SLICE = 8192;
 const VOLUNTARY = 2;
 const REFUSED = 0x42;
+
+const UNUSED = [
+  'host_fetch_ram_chunk',
+  'host_sync_disk_read',
+  'host_sync_disk_write',
+  'host_sync_disk_flush',
+  'host_extra_disk_read',
+  'host_extra_disk_write',
+  'host_extra_disk_flush',
+];
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -24,6 +37,8 @@ let queued = false;
 let idleTimer = null;
 let statsTimer = null;
 let missing = 0;
+let jit = null;
+let clocked = false;
 const streams = new Map();
 
 loop.port1.onmessage = () => {
@@ -92,6 +107,7 @@ function stats() {
     dirtyBlocks: Number(view[6]),
     ramMib: Math.round(Number(view[7]) / 1048576),
     missing,
+    ...(jit ? { jit: { ...jit.info } } : {}),
   };
 }
 
@@ -181,16 +197,25 @@ function pending() {
   return false;
 }
 
+function nap() {
+  const ns = clocked ? wasm.vm_next_timer_deadline_ns() : -1;
+  return ns < 0 ? NAP : Math.min(NAP, ns / 1e6);
+}
+
+function keepTime() {
+  clocked = typeof wasm.vm_step_batch_with_time === 'function';
+}
+
 function schedule(idle) {
   if (!running || queued || idleTimer !== null) return;
   if (idle && !globalThis.crossOriginIsolated) {
     idleTimer = setTimeout(() => {
       idleTimer = null;
       pump();
-    }, 8);
+    }, nap());
     return;
   }
-  if (idle) Atomics.wait((sleeper ??= new Int32Array(new SharedArrayBuffer(4))), 0, 0, 8);
+  if (idle) Atomics.wait((sleeper ??= new Int32Array(new SharedArrayBuffer(4))), 0, 0, nap());
   queued = true;
   loop.port2.postMessage(0);
 }
@@ -206,7 +231,9 @@ function wake() {
 function pump() {
   if (!running) return;
   wasm.vm_net_poll(performance.now());
-  wasm.vm_step_batch(BATCH);
+  if (clocked) wasm.vm_step_batch_with_time(BATCH, performance.now() * 1e6);
+  else wasm.vm_step_batch(BATCH);
+  jit?.poll();
   wasm.vm_net_poll(performance.now());
   drainNet();
   flush();
@@ -235,6 +262,7 @@ async function jsonOf(url) {
 
 async function instantiate(url) {
   const imports = { env: { host_fetch_disk_chunk: chunk } };
+  for (const name of UNUSED) imports.env[name] = () => -1;
   const response = await fetch(url);
   if (!response.ok) throw new Error(`${response.status} for ${url}`);
   try {
@@ -297,7 +325,18 @@ async function coldBoot(base, cold) {
   };
 }
 
-async function boot({ wasmUrl, assets, snapshot }) {
+function startJit() {
+  try {
+    const made = createJit(wasm);
+    made.start();
+    jit = made;
+    return { jit: 'on' };
+  } catch (error) {
+    return { jit: 'off', jitError: error.message };
+  }
+}
+
+async function boot({ wasmUrl, assets, snapshot, jit: compile = true }) {
   const started = performance.now();
   const base = new URL(assets, self.location.href);
   chunkBase = base;
@@ -310,6 +349,8 @@ async function boot({ wasmUrl, assets, snapshot }) {
   statsAt = wasm.wasm_alloc(64) >>> 0;
   configureDisk(disk);
   const loaded = snapshot ? restore(snapshot) : await coldBoot(base, manifest.coldBoot);
+  const compiler = compile ? startJit() : { jit: 'off' };
+  if (snapshot) keepTime();
   wasm.vm_net_set_connected(1);
   push(credit(0));
   running = true;
@@ -321,6 +362,7 @@ async function boot({ wasmUrl, assets, snapshot }) {
     prompt: manifest.coldBoot?.prompt,
     setup: manifest.guest?.setup,
     ...loaded,
+    ...compiler,
     totalMs: performance.now() - started,
     ramMib: stats().ramMib,
   });
@@ -361,6 +403,7 @@ self.onmessage = async ({ data }) => {
   if (data?.type === 'input' && running) return input(data);
   if (data?.type?.startsWith('net-') && running) return hostNet(data);
   if (data?.type === 'snapshot' && running) return snapshot(data);
+  if (data?.type === 'clock' && running) return keepTime();
   if (data?.type !== 'boot') return;
   try {
     await boot(data);

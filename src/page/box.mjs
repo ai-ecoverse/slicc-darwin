@@ -29,6 +29,7 @@ export function setupOf(setup) {
     ? setup.join(' && ')
     : NET_UP;
 }
+export const JIT_SWITCH = 'SLICC_DARWIN_JIT';
 export const COLD_MS = 600000;
 export const AGENT_MS = 120000;
 export const TAKE_MS = 60000;
@@ -82,6 +83,13 @@ function snapshotOf(worker) {
     };
     worker.addEventListener('message', listen);
     worker.postMessage({ type: 'snapshot', id, compression: 'lz4' });
+  });
+}
+
+async function setDate(box) {
+  const { ctx } = box;
+  await box.exec(`date -u @${Math.floor(ctx.date() / 1000)} >/dev/null`, {
+    timeout: ctx.timeouts.agent,
   });
 }
 
@@ -201,6 +209,7 @@ async function launch(ctx, warm) {
       type: 'boot',
       assets: ctx.assets,
       wasmUrl: ctx.wasmUrl,
+      jit: ctx.jit,
       ...(warm ? { snapshot: warm.bytes } : {}),
     },
     warm ? [warm.bytes] : []
@@ -210,12 +219,17 @@ async function launch(ctx, warm) {
     if (!warm) prompt = prompted(hub, booted.prompt ?? PROMPT, ctx.timeouts.cold);
     box.setup = booted.setup;
     info.boot = { mode: booted.mode, ms: Math.round(now() - began) };
+    info.jit = booted.jit;
+    if (booted.jitError) ctx.log(`running without the compiler: ${booted.jitError}`);
     if (prompt) info.boot.promptMs = Math.round((await prompt.done).ms);
     const agentAt = now();
     await startAgent(box, Boolean(warm));
+    if (warm) await setDate(box);
     info.agentMs = Math.round(now() - agentAt);
     if (!warm) {
       for (const { path, bytes } of ctx.frameworks) await upload(box, path, bytes, 0o755);
+      worker.postMessage({ type: 'clock' });
+      await setDate(box);
       await persist(box);
     }
   } catch (error) {
@@ -393,11 +407,13 @@ export function createBox({
   log = () => {},
   warm = true,
   now = () => performance.now(),
+  date = () => Date.now(),
   timeouts = {},
 }) {
   const info = {
     state: 'off',
     boot: null,
+    jit: null,
     agentMs: null,
     uploads: [],
     connects: [],
@@ -419,6 +435,8 @@ export function createBox({
     log,
     warm,
     now,
+    date,
+    jit: true,
     timeouts: { cold: COLD_MS, agent: AGENT_MS, take: TAKE_MS, ...timeouts },
     hashes: new Map(),
     halted(box, halted) {
@@ -433,7 +451,8 @@ export function createBox({
   };
   const api = {
     info,
-    start() {
+    start(env = {}) {
+      if (!started) ctx.jit = env[JIT_SWITCH] !== '0';
       started ??= boot(ctx).then(
         (box) => {
           current = box;
@@ -450,7 +469,7 @@ export function createBox({
       return started;
     },
     async run(request) {
-      return runIn(await api.start(), request);
+      return runIn(await api.start(request.env), request);
     },
     async stop() {
       const box = await started?.catch(() => null);
