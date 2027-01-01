@@ -85,12 +85,21 @@ function snapshotOf(worker) {
   });
 }
 
+async function freshen({ exec, ctx }) {
+  const hex = [...ctx.seed()].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  const said = await exec(`echo ${hex} >/dev/random`, { timeout: ctx.timeouts.agent });
+  if (said.exitCode !== 0) throw new Error(said.stdout.trim());
+}
+
 async function startAgent(box, restored) {
   const { exec, net, ctx } = box;
   const run = async (command) => {
     const said = await exec(command, { timeout: ctx.timeouts.agent });
     if (said.exitCode !== 0) throw new Error(`the guest agent didn't start: ${said.stdout.trim()}`);
   };
+  await freshen(box).catch((error) => {
+    throw new Error(`the guest got no fresh random numbers: ${error.message}`);
+  });
   const agent = `${AGENT_PATH} ${net.enroll(ctx.token())} ${AGENT_PORT}`;
   if (restored) {
     const stale = box.agentPid ? `kill ${box.agentPid} 2>/dev/null; ` : '';
@@ -387,6 +396,7 @@ export function createBox({
   dial,
   resolve,
   token = () => newToken(),
+  seed = () => crypto.getRandomValues(new Uint8Array(32)),
   installed = async () => [],
   worker = () => new Worker(new URL('./kido-worker.js', import.meta.url), { type: 'module' }),
   fetch: fetcher = (url) => fetch(url),
@@ -413,6 +423,7 @@ export function createBox({
     dial,
     resolve,
     token,
+    seed,
     installed,
     worker,
     fetch: fetcher,
